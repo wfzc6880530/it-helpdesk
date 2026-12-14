@@ -1,42 +1,54 @@
 # IT Helpdesk
 
-企业内网 IT 报修与设备管理平台（第一阶段开发骨架）。
+企业内网 IT 报修工单系统，第二轮实现员工报修、凭证查询和管理员工单处理闭环。
 
-## 当前版本
+## 第二轮已实现
 
-本仓库从 V1.0 基础业务系统开始：员工免注册提交报修、凭查询凭证查看工单、管理员登录和工单处理。设备 Agent、MeshCentral 浏览器远程桌面将在后续阶段接入。
+- 员工免注册提交工单，记录姓名、部门、联系方式、故障类别/描述、设备名称/IP/操作系统和紧急程度。
+- 创建工单时生成工单编号和独立高熵查询凭证；凭证仅在提交成功时显示一次，数据库只保存 SHA-256 摘要。
+- 员工通过工单编号 + 查询凭证查询状态和公开处理记录。
+- 管理员通过环境变量配置的独立账号登录，使用限时 JWT Bearer Token。
+- 管理员工单列表、状态筛选、关键字搜索、详情、状态更新、公开处理记录和内部备注。
+- 状态变化与处理记录写入 ticket_events，内部备注不会向员工查询接口公开。
+- 首次启动自动创建数据库表，健康检查验证 PostgreSQL 连接。
 
 ## 技术栈
 
-- Frontend: Vue 3 + Vite + TypeScript
-- Backend: FastAPI + SQLAlchemy 2 + PostgreSQL
-- Deployment: Docker Compose + Nginx
-- Remote support: planned MeshCentral integration (not enabled in this initial scaffold)
+Vue 3 + Vite + TypeScript + Element Plus；FastAPI + SQLAlchemy 2 + PostgreSQL；Docker Compose + Nginx。
 
-## 开发状态
+## Debian 部署
 
-当前提交提供基础目录、健康检查 API、前端入口、数据库连接配置、Nginx 和 Compose 起点。尚未达到生产可用状态；上线前必须补齐认证、迁移、权限、限流、附件安全、TLS 和自动化测试。
+1. 复制 .env.example 为 .env。
+2. 编辑 .env，设置 BIND_IP、POSTGRES_PASSWORD、DATABASE_URL、APP_SECRET_KEY、ADMIN_USERNAME 和 ADMIN_PASSWORD。
+3. DATABASE_URL 的用户名、密码、数据库名必须与 POSTGRES_* 配置一致；密码若含 URL 特殊字符，必须进行 URL 编码。
+4. 启动：docker compose up -d --build
+5. 检查：docker compose ps；docker compose logs -f backend
+6. 浏览器访问 http://服务器内网IP/
 
-## 快速开始（开发环境）
+可使用 openssl rand -hex 32 生成 APP_SECRET_KEY。管理员密码请设置为独立强密码，并将 .env 权限限制为仅管理员可读（chmod 600 .env）。
 
-1. 复制 `.env.example` 为 `.env`，设置强随机密码和密钥。
-2. 设置 `BIND_IP` 为服务器内网 IPv4 地址；若只在本机测试可使用 `127.0.0.1`。
-3. 执行 `docker compose up -d --build`。
-4. 检查 `docker compose ps` 和 `docker compose logs -f backend`。
+## API
 
-默认入口使用 HTTP，仅供隔离的开发/测试环境。生产部署必须配置企业内网 HTTPS 证书和 DNS。
+- GET /api/v1/health
+- POST /api/v1/tickets
+- POST /api/v1/tickets/lookup
+- POST /api/v1/admin/login
+- GET /api/v1/admin/tickets
+- GET /api/v1/admin/tickets/{id}
+- PATCH /api/v1/admin/tickets/{id}
+- POST /api/v1/admin/tickets/{id}/comments
 
-## 目录
+Swagger 文档位于 /docs。
 
-- `backend/`: FastAPI 服务
-- `frontend/`: Vue 前端
-- `deploy/nginx/`: 反向代理配置
-- `deploy/`: Debian 部署辅助脚本
-- `storage/`: 运行时持久化目录（不提交 Git）
+## 数据库升级说明
 
-## 安全边界
+当前使用 SQLAlchemy create_all 创建缺失表，不会自动修改已有表结构。若第一轮数据库已经运行并保存了数据，不能依赖本次启动完成字段迁移。请先备份数据库并执行正式迁移；首次部署或空数据库可直接启动。后续应引入 Alembic。
 
-- 员工报修查询必须使用高熵随机凭证；工单编号不是访问凭证。
-- 不收集或保存 Windows 登录密码。
-- 远程桌面不在本版本启用；后续必须单独实现设备绑定、员工授权、管理员 RBAC 和审计。
-- 不要将数据库端口暴露到办公网或公网。
+## 安全边界与未完成项
+
+- 不收集或保存 Windows 登录密码、验证码、恢复密钥或其他账号密钥。
+- 查询凭证等同于工单访问密钥，员工需妥善保管。
+- 当前管理员是单一环境变量账号，不支持多管理员、角色分权或密码修改。
+- 当前 Nginx 仍为 HTTP。正式办公网使用前必须配置企业内网 HTTPS 证书，并限制访问来源。
+- 尚未实现附件上传、邮件/消息通知、操作限流、审计导出、备份恢复自动化。
+- MeshCentral 远程桌面和 Windows Agent 尚未接入；不得将 Windows RDP 3389 暴露到办公网以外。
