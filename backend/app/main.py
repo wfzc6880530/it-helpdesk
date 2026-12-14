@@ -37,6 +37,9 @@ class TicketCreate(BaseModel):
     description: str = Field(min_length=5, max_length=5000)
     device_name: str | None = Field(default=None, max_length=120)
     device_ip: str | None = Field(default=None, max_length=45)
+    device_username: str | None = Field(default=None, max_length=120)
+    device_domain: str | None = Field(default=None, max_length=120)
+    remote_access_consent: bool = False
     operating_system: str | None = Field(default=None, max_length=80)
     priority: Literal["low","normal","high"] = "normal"
 
@@ -67,7 +70,9 @@ def ticket_view(ticket: Ticket, include_internal: bool = False) -> dict:
     return {"id":ticket.id,"ticket_no":ticket.ticket_no,"reporter_name":ticket.reporter_name,
             "department_name":ticket.department_name,"contact":ticket.contact,"category":ticket.category,
             "title":ticket.title,"description":ticket.description,"device_name":ticket.device_name,
-            "device_ip":ticket.device_ip,"operating_system":ticket.operating_system,"priority":ticket.priority,
+            "device_ip":ticket.device_ip,"device_username":ticket.device_username,
+            "device_domain":ticket.device_domain,"remote_access_consent":ticket.remote_access_consent,
+            "operating_system":ticket.operating_system,"priority":ticket.priority,
             "status":ticket.status,"status_label":STATUS_LABELS.get(ticket.status,ticket.status),
             "created_at":ticket.created_at,"updated_at":ticket.updated_at,"events":events}
 
@@ -152,7 +157,7 @@ def admin_list_tickets(status: str | None = Query(default=None), q: str | None =
     if status and status in STATUSES: query = query.filter(Ticket.status == status)
     if q:
         term=f"%{q.strip()}%"
-        query=query.filter(Ticket.ticket_no.ilike(term)|Ticket.title.ilike(term)|Ticket.reporter_name.ilike(term)|Ticket.device_ip.ilike(term))
+        query=query.filter(Ticket.ticket_no.ilike(term)|Ticket.title.ilike(term)|Ticket.reporter_name.ilike(term)|Ticket.device_ip.ilike(term)|Ticket.device_username.ilike(term))
     total=query.count(); rows=query.order_by(desc(Ticket.created_at)).offset(offset).limit(limit).all()
     return {"total":total,"items":[ticket_view(t,True) for t in rows]}
 
