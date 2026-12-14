@@ -61,6 +61,10 @@ if generated_admin:
     print("已生成管理员初始密码，保存在 /root/it-helpdesk-admin-credentials.txt（权限 600）。")
 PY
 
+if [[ -d storage/postgres ]] && find storage/postgres -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
+  echo "检测到已有 PostgreSQL 数据目录。第二轮调整了工单表结构，当前尚未提供旧库自动迁移。为保护现有工单，安装已停止。请先备份数据库并完成迁移，或在确认无需保留旧数据后使用全新数据目录。" >&2
+  exit 1
+fi
 mkdir -p storage/postgres
 chmod 700 storage
 docker compose config >/dev/null
