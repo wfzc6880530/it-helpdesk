@@ -1,0 +1,1 @@
+{"name":"it-helpdesk-frontend","version":"0.1.0","private":true,"type":"module","scripts":{"dev":"vite --host 0.0.0.0","build":"vue-tsc -b && vite build"},"dependencies":{"element-plus":"2.9.7","vue":"3.5.13","vue-router":"4.5.0"},"devDependencies":{"@vitejs/plugin-vue":"5.2.3","typescript":"5.8.3","vite":"6.2.6","vue-tsc":"2.2.8"}}
