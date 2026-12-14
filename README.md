@@ -18,6 +18,10 @@ Vue 3 + Vite + TypeScript + Element Plus；FastAPI + SQLAlchemy 2 + PostgreSQL�
 
 ## Debian 部署
 
+推荐先以 root 执行自动安装脚本：`bash deploy/install.sh`。脚本会交互填写内网 IPv4，生成数据库密码、JWT 密钥和管理员初始密码，自动写入 `.env` 并启动 Compose。若脚本生成了管理员密码，请从 `/root/it-helpdesk-admin-credentials.txt` 读取并妥善保管。
+
+也可手动部署：
+
 1. 复制 .env.example 为 .env。
 2. 编辑 .env，设置 BIND_IP、POSTGRES_PASSWORD、DATABASE_URL、APP_SECRET_KEY、ADMIN_USERNAME 和 ADMIN_PASSWORD。
 3. DATABASE_URL 的用户名、密码、数据库名必须与 POSTGRES_* 配置一致；密码若含 URL 特殊字符，必须进行 URL 编码。
