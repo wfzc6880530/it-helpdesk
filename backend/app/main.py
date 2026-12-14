@@ -2,11 +2,13 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
+import ipaddress
 import secrets
+from zoneinfo import ZoneInfo
 from typing import Literal
 
 import jwt
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, text
 from sqlalchemy.orm import Session
@@ -88,9 +90,34 @@ def health():
         raise HTTPException(status_code=503, detail="database unavailable")
 
 @app.post("/api/v1/tickets", status_code=201)
-def create_ticket(payload: TicketCreate, db: Session = Depends(get_db)):
+def create_ticket(payload: TicketCreate, request: Request, db: Session = Depends(get_db)):
     query_token = secrets.token_urlsafe(32)
-    ticket_no = f"IT-{datetime.now().strftime('%Y%m%d')}-{secrets.token_hex(3).upper()}"
+
+    # Nginx 覆盖 X-Real-IP 为真实访问端地址；后端不直接信任客户端传入的 X-Forwarded-For。
+    raw_ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "")
+    try:
+        client_ip = str(ipaddress.ip_address(raw_ip.strip()))
+    except ValueError:
+        client_ip = "unknown"
+
+    # 工单号格式：月日-上午/下午-提交端IP-三位序号。
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    period = "上午" if now.hour < 12 else "下午"
+    ip_part = client_ip.replace(":", "_")
+    prefix = f"{now:%m%d}-{period}-{ip_part}"
+
+    # PostgreSQL 事务级 advisory lock，避免同一日期/时段/IP 并发提交产生重复序号。
+    lock_key = int.from_bytes(hashlib.sha256(prefix.encode("utf-8")).digest()[:8], "big", signed=True)
+    db.execute(text("SELECT pg_advisory_xact_lock(:lock_key)"), {"lock_key": lock_key})
+    previous = db.query(Ticket.ticket_no).filter(Ticket.ticket_no.like(prefix + "-%")).all()
+    sequence = max(
+        (int(row[0].rsplit("-", 1)[-1]) for row in previous
+         if row[0].rsplit("-", 1)[-1].isdigit()),
+        default=0,
+    ) + 1
+    ticket_no = f"{prefix}-{sequence:03d}"
+    if len(ticket_no) > 32:
+        raise HTTPException(status_code=400, detail="当前访问端 IP 格式过长，暂不支持生成工单编号，请使用 IPv4 网络访问。")
     ticket = Ticket(**payload.model_dump(), ticket_no=ticket_no, query_token_hash=token_hash(query_token))
     db.add(ticket); db.flush()
     db.add(TicketEvent(ticket_id=ticket.id, actor="系统", content="工单已提交，等待 IT 管理员受理。", new_status="pending"))
