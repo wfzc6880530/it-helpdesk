@@ -3,6 +3,7 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+[[ "$EUID" -eq 0 ]] || { echo "请使用 root 执行此脚本（例如 sudo bash deploy/install.sh）。" >&2; exit 1; }
 [[ -f /etc/debian_version ]] || { echo "仅支持 Debian。" >&2; exit 1; }
 command -v python3 >/dev/null || { echo "请先安装 Python 3。" >&2; exit 1; }
 command -v openssl >/dev/null || { echo "请先安装 OpenSSL。" >&2; exit 1; }
