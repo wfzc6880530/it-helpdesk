@@ -9,7 +9,7 @@ from typing import Literal
 
 import jwt
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import desc, text
 from sqlalchemy.orm import Session
 
@@ -46,7 +46,7 @@ class TicketCreate(BaseModel):
     device_username: str | None = Field(default=None, max_length=120)
     device_domain: str | None = Field(default=None, max_length=120)
     remote_access_consent: bool = False
-    device_password: str | None = Field(default=None, min_length=1, max_length=256)
+    device_password: SecretStr | None = Field(default=None, min_length=1, max_length=256)
     operating_system: str | None = Field(default=None, max_length=80)
     priority: Literal["low","normal","high"] = "normal"
 
@@ -142,7 +142,7 @@ def create_ticket(payload: TicketCreate, request: Request, db: Session = Depends
         raise HTTPException(status_code=400, detail="当前访问端 IP 格式过长，暂不支持生成工单编号，请使用 IPv4 网络访问。")
     ticket_data = payload.model_dump(exclude={"device_password"})
     if payload.device_password:
-        ticket_data["remote_password_encrypted"] = encrypt_secret(payload.device_password)
+        ticket_data["remote_password_encrypted"] = encrypt_secret(payload.device_password.get_secret_value())
     ticket = Ticket(**ticket_data, ticket_no=ticket_no, query_token_hash=token_hash(query_token))
     db.add(ticket); db.flush()
     db.add(TicketEvent(ticket_id=ticket.id, actor="系统", content="工单已提交，等待 IT 管理员受理。", new_status="pending"))
