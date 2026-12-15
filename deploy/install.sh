@@ -45,6 +45,8 @@ if not values.get("ADMIN_PASSWORD") or values["ADMIN_PASSWORD"].startswith("REPL
     values["ADMIN_PASSWORD"] = fresh()
     generated_admin = True
 values.setdefault("TOKEN_EXPIRE_HOURS", "8")
+if not values.get("REMOTE_CREDENTIAL_KEY") or values["REMOTE_CREDENTIAL_KEY"].startswith("REPLACE_"):
+    values["REMOTE_CREDENTIAL_KEY"] = fresh()
 password = urllib.parse.quote(values["POSTGRES_PASSWORD"], safe="")
 values["DATABASE_URL"] = (
     "postgresql+psycopg://" + urllib.parse.quote(values["POSTGRES_USER"], safe="") +
@@ -73,4 +75,4 @@ docker compose ps
 echo
 echo "安装完成。访问 http://$BIND_IP/"
 echo "首次生成的管理员密码请从 /root/it-helpdesk-admin-credentials.txt 读取。"
-echo "请尽快配置内网 HTTPS，并限制访问来源。"
+echo "当前为纯内网 HTTP 部署；请仅允许可信办公网访问，并了解 Windows 密码传输风险。"
