@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from typing import Literal
 
 import jwt
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, text
 from sqlalchemy.orm import Session
@@ -79,7 +79,6 @@ def ticket_view(ticket: Ticket, include_internal: bool = False) -> dict:
             "title":ticket.title,"description":ticket.description,"device_name":ticket.device_name,
             "device_ip":ticket.device_ip,"device_username":ticket.device_username,
             "device_domain":ticket.device_domain,"remote_access_consent":ticket.remote_access_consent,
-            "remote_password_saved":bool(ticket.remote_password_encrypted),
             "remote_password_saved":bool(ticket.remote_password_encrypted),
             "operating_system":ticket.operating_system,"priority":ticket.priority,
             "status":ticket.status,"status_label":STATUS_LABELS.get(ticket.status,ticket.status),
@@ -232,7 +231,9 @@ class RemoteLaunchExchange(BaseModel):
     launch_token: str = Field(min_length=30, max_length=200)
 
 @app.post("/api/v1/remote/connect/{ticket_id}")
-def exchange_remote_launch(ticket_id: int, payload: RemoteLaunchExchange, db: Session = Depends(get_db)):
+def exchange_remote_launch(ticket_id: int, payload: RemoteLaunchExchange, response: Response, db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    response.headers["Pragma"] = "no-cache"
     ticket = db.query(Ticket).filter(Ticket.id == ticket_id).with_for_update().first()
     if not ticket: raise HTTPException(status_code=404, detail="工单不存在")
     now = datetime.now(timezone.utc)
