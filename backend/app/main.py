@@ -80,6 +80,7 @@ def ticket_view(ticket: Ticket, include_internal: bool = False) -> dict:
             "device_ip":ticket.device_ip,"device_username":ticket.device_username,
             "device_domain":ticket.device_domain,"remote_access_consent":ticket.remote_access_consent,
             "remote_password_saved":bool(ticket.remote_password_encrypted),
+            "remote_password_saved":bool(ticket.remote_password_encrypted),
             "operating_system":ticket.operating_system,"priority":ticket.priority,
             "status":ticket.status,"status_label":STATUS_LABELS.get(ticket.status,ticket.status),
             "created_at":ticket.created_at,"updated_at":ticket.updated_at,"events":events}
