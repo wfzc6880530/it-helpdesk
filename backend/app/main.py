@@ -8,14 +8,15 @@ from zoneinfo import ZoneInfo
 from typing import Literal
 
 import jwt
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import desc, text
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import Base, engine, get_db
 from app.models import Ticket, TicketEvent
+from app.security import encrypt_secret, decrypt_secret
 
 ALGORITHM = "HS256"
 STATUSES = {"pending", "accepted", "processing", "waiting", "resolved", "closed"}
@@ -24,6 +25,11 @@ STATUS_LABELS = {"pending":"待受理","accepted":"已受理","processing":"处�
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    # Idempotent migration for fresh installs and existing PostgreSQL volumes.
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE tickets ADD COLUMN IF NOT EXISTS remote_password_encrypted TEXT"))
+        conn.execute(text("ALTER TABLE tickets ADD COLUMN IF NOT EXISTS remote_launch_token_hash VARCHAR(64)"))
+        conn.execute(text("ALTER TABLE tickets ADD COLUMN IF NOT EXISTS remote_launch_token_expires_at TIMESTAMPTZ"))
     yield
 
 app = FastAPI(title="IT Helpdesk API", version="0.2.0", lifespan=lifespan)
@@ -40,6 +46,7 @@ class TicketCreate(BaseModel):
     device_username: str | None = Field(default=None, max_length=120)
     device_domain: str | None = Field(default=None, max_length=120)
     remote_access_consent: bool = False
+    device_password: SecretStr | None = Field(default=None, min_length=1, max_length=256)
     operating_system: str | None = Field(default=None, max_length=80)
     priority: Literal["low","normal","high"] = "normal"
 
@@ -72,6 +79,7 @@ def ticket_view(ticket: Ticket, include_internal: bool = False) -> dict:
             "title":ticket.title,"description":ticket.description,"device_name":ticket.device_name,
             "device_ip":ticket.device_ip,"device_username":ticket.device_username,
             "device_domain":ticket.device_domain,"remote_access_consent":ticket.remote_access_consent,
+            "remote_password_saved":bool(ticket.remote_password_encrypted),
             "operating_system":ticket.operating_system,"priority":ticket.priority,
             "status":ticket.status,"status_label":STATUS_LABELS.get(ticket.status,ticket.status),
             "created_at":ticket.created_at,"updated_at":ticket.updated_at,"events":events}
@@ -96,6 +104,15 @@ def health():
 
 @app.post("/api/v1/tickets", status_code=201)
 def create_ticket(payload: TicketCreate, request: Request, db: Session = Depends(get_db)):
+    if payload.remote_access_consent:
+        if not payload.device_ip or not payload.device_username or not payload.device_password:
+            raise HTTPException(status_code=400, detail="申请远程协助必须填写设备 IP、Windows 用户名和密码")
+        try:
+            ipaddress.ip_address(payload.device_ip.strip())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="设备 IP 地址格式不正确")
+    elif payload.device_password:
+        raise HTTPException(status_code=400, detail="未授权远程协助时不能提交 Windows 密码")
     query_token = secrets.token_urlsafe(32)
 
     # Nginx 覆盖 X-Real-IP 为真实访问端地址；后端不直接信任客户端传入的 X-Forwarded-For。
@@ -123,7 +140,10 @@ def create_ticket(payload: TicketCreate, request: Request, db: Session = Depends
     ticket_no = f"{prefix}-{sequence:03d}"
     if len(ticket_no) > 32:
         raise HTTPException(status_code=400, detail="当前访问端 IP 格式过长，暂不支持生成工单编号，请使用 IPv4 网络访问。")
-    ticket = Ticket(**payload.model_dump(), ticket_no=ticket_no, query_token_hash=token_hash(query_token))
+    ticket_data = payload.model_dump(exclude={"device_password"})
+    if payload.device_password:
+        ticket_data["remote_password_encrypted"] = encrypt_secret(payload.device_password.get_secret_value())
+    ticket = Ticket(**ticket_data, ticket_no=ticket_no, query_token_hash=token_hash(query_token))
     db.add(ticket); db.flush()
     db.add(TicketEvent(ticket_id=ticket.id, actor="系统", content="工单已提交，等待 IT 管理员受理。", new_status="pending"))
     db.commit(); db.refresh(ticket)
@@ -177,6 +197,70 @@ def admin_update_ticket(ticket_id: int, payload: TicketUpdate,
                        old_status=old,new_status=payload.status,is_internal=payload.is_internal))
     db.commit(); db.refresh(ticket)
     return ticket_view(ticket,True)
+
+
+@app.post("/api/v1/admin/tickets/{ticket_id}/accept")
+def accept_ticket(ticket_id: int, admin: dict = Depends(require_admin), db: Session = Depends(get_db)):
+    ticket = db.get(Ticket, ticket_id)
+    if not ticket: raise HTTPException(status_code=404, detail="工单不存在")
+    if ticket.status != "pending":
+        raise HTTPException(status_code=409, detail="只有待受理工单可以受理")
+    ticket.status = "accepted"
+    db.add(TicketEvent(ticket_id=ticket.id, actor=admin["sub"], content="管理员已受理工单。", old_status="pending", new_status="accepted", is_internal=False))
+    db.commit(); db.refresh(ticket)
+    return ticket_view(ticket, True)
+
+@app.post("/api/v1/admin/tickets/{ticket_id}/remote-launch")
+def create_remote_launch(ticket_id: int, admin: dict = Depends(require_admin), db: Session = Depends(get_db)):
+    ticket = db.get(Ticket, ticket_id)
+    if not ticket: raise HTTPException(status_code=404, detail="工单不存在")
+    if ticket.status not in {"accepted", "processing"}:
+        raise HTTPException(status_code=409, detail="请先受理工单，再启动远程桌面")
+    if not ticket.remote_access_consent:
+        raise HTTPException(status_code=403, detail="员工未授权远程协助")
+    if not ticket.remote_password_encrypted or not ticket.device_ip or not ticket.device_username:
+        raise HTTPException(status_code=409, detail="工单缺少远程连接凭据")
+    launch_token = secrets.token_urlsafe(32)
+    ticket.remote_launch_token_hash = token_hash(launch_token)
+    ticket.remote_launch_token_expires_at = datetime.now(timezone.utc) + timedelta(seconds=90)
+    db.add(TicketEvent(ticket_id=ticket.id, actor=admin["sub"], content="管理员生成一次性远程桌面启动授权（90 秒有效）。", is_internal=True))
+    db.commit()
+    return {"ticket_id": ticket.id, "launch_token": launch_token, "expires_in": 90}
+
+class RemoteLaunchExchange(BaseModel):
+    launch_token: str = Field(min_length=30, max_length=200)
+
+@app.post("/api/v1/remote/connect/{ticket_id}")
+def exchange_remote_launch(ticket_id: int, payload: RemoteLaunchExchange, response: Response, db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    response.headers["Pragma"] = "no-cache"
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).with_for_update().first()
+    if not ticket: raise HTTPException(status_code=404, detail="工单不存在")
+    now = datetime.now(timezone.utc)
+    if not ticket.remote_launch_token_hash or not ticket.remote_launch_token_expires_at:
+        raise HTTPException(status_code=401, detail="远程启动授权不存在或已使用")
+    if ticket.remote_launch_token_expires_at < now or not hmac.compare_digest(ticket.remote_launch_token_hash, token_hash(payload.launch_token)):
+        raise HTTPException(status_code=401, detail="远程启动授权无效或已过期")
+    if ticket.status not in {"accepted", "processing"} or not ticket.remote_access_consent or not ticket.remote_password_encrypted:
+        raise HTTPException(status_code=403, detail="工单状态、员工授权或密码状态不允许远程连接")
+    ticket.remote_launch_token_hash = None
+    ticket.remote_launch_token_expires_at = None
+    result = {"device_ip": ticket.device_ip, "device_username": ticket.device_username,
+              "device_domain": ticket.device_domain, "device_password": decrypt_secret(ticket.remote_password_encrypted)}
+    db.add(TicketEvent(ticket_id=ticket.id, actor="远程桌面辅助程序", content="一次性凭据已兑换；管理员启动远程桌面。", is_internal=True))
+    db.commit()
+    return result
+
+@app.delete("/api/v1/admin/tickets/{ticket_id}/remote-credential")
+def delete_remote_credential(ticket_id: int, admin: dict = Depends(require_admin), db: Session = Depends(get_db)):
+    ticket = db.get(Ticket, ticket_id)
+    if not ticket: raise HTTPException(status_code=404, detail="工单不存在")
+    ticket.remote_password_encrypted = None
+    ticket.remote_launch_token_hash = None
+    ticket.remote_launch_token_expires_at = None
+    db.add(TicketEvent(ticket_id=ticket.id, actor=admin["sub"], content="管理员手动删除了已保存的 Windows 登录密码。", is_internal=True))
+    db.commit()
+    return {"success": True, "password_saved": False}
 
 @app.post("/api/v1/admin/tickets/{ticket_id}/comments",status_code=201)
 def admin_comment(ticket_id: int,payload: AdminComment,
