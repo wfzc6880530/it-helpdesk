@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     admin_username: str = "admin"
     admin_password: str
     token_expire_hours: int = 8
+    remote_credential_key: str
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 settings = Settings()
