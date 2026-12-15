@@ -26,8 +26,8 @@ async function launchRemote(){if(!selected.value)return;busy.value=true;try{cons
 async function deleteRemotePassword(){if(!selected.value)return;busy.value=true;try{await api("/api/v1/admin/tickets/"+selected.value.id+"/remote-credential",{method:"DELETE"});selected.value=await api("/api/v1/admin/tickets/"+selected.value.id);await loadTickets();success.value="已删除该工单保存的 Windows 密码";}catch(e){error.value=(e as Error).message;}finally{busy.value=false;}}
 async function addComment(){if(!selected.value||!note.value.trim()){error.value="请填写处理记录";return;}busy.value=true;try{selected.value=await api("/api/v1/admin/tickets/"+selected.value.id+"/comments",{method:"POST",body:JSON.stringify({content:note.value,is_internal:internal.value})});note.value="";success.value="处理记录已添加";}catch(e){error.value=(e as Error).message;}finally{busy.value=false;}}
 async function copyText(value:string,label:string){try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(value);}else{const el=document.createElement("textarea");el.value=value;el.style.position="fixed";el.style.opacity="0";document.body.appendChild(el);el.select();const ok=document.execCommand("copy");el.remove();if(!ok)throw new Error("浏览器不支持自动复制，请手动选择复制");}success.value=label+"已复制";error.value="";}catch(e){error.value=(e as Error).message||"复制失败，请手动复制";}}
-function copyCredentials(){if(created.value)copyText("工单编号："+created.value.ticket_no+"\n查询凭证："+created.value.query_token,"全部查询信息");}
-function goLookup(){if(!created.value)return;lookupNo.value=created.value.ticket_no;lookupToken.value=created.value.query_token;publicTicket.value=null;clear();page.value="lookup";}
+function copyCredentials(){const current=created.value;if(!current)return;copyText("工单编号："+current.ticket_no+"\\n查询凭证："+current.query_token,"全部查询信息");}
+function goLookup(){const current=created.value;if(!current)return;lookupNo.value=current.ticket_no;lookupToken.value=current.query_token;publicTicket.value=null;clear();page.value="lookup";}
 onMounted(()=>{if(token.value)loadTickets();});
 </script>
 <template>
