@@ -25,6 +25,11 @@ STATUS_LABELS = {"pending":"待受理","accepted":"已受理","processing":"处�
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    # Idempotent migration for fresh installs and existing PostgreSQL volumes.
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE tickets ADD COLUMN IF NOT EXISTS remote_password_encrypted TEXT"))
+        conn.execute(text("ALTER TABLE tickets ADD COLUMN IF NOT EXISTS remote_launch_token_hash VARCHAR(64)"))
+        conn.execute(text("ALTER TABLE tickets ADD COLUMN IF NOT EXISTS remote_launch_token_expires_at TIMESTAMPTZ"))
     yield
 
 app = FastAPI(title="IT Helpdesk API", version="0.2.0", lifespan=lifespan)
@@ -74,6 +79,7 @@ def ticket_view(ticket: Ticket, include_internal: bool = False) -> dict:
             "title":ticket.title,"description":ticket.description,"device_name":ticket.device_name,
             "device_ip":ticket.device_ip,"device_username":ticket.device_username,
             "device_domain":ticket.device_domain,"remote_access_consent":ticket.remote_access_consent,
+            "remote_password_saved":bool(ticket.remote_password_encrypted),
             "operating_system":ticket.operating_system,"priority":ticket.priority,
             "status":ticket.status,"status_label":STATUS_LABELS.get(ticket.status,ticket.status),
             "created_at":ticket.created_at,"updated_at":ticket.updated_at,"events":events}
@@ -226,7 +232,7 @@ class RemoteLaunchExchange(BaseModel):
 
 @app.post("/api/v1/remote/connect/{ticket_id}")
 def exchange_remote_launch(ticket_id: int, payload: RemoteLaunchExchange, db: Session = Depends(get_db)):
-    ticket = db.get(Ticket, ticket_id)
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).with_for_update().first()
     if not ticket: raise HTTPException(status_code=404, detail="工单不存在")
     now = datetime.now(timezone.utc)
     if not ticket.remote_launch_token_hash or not ticket.remote_launch_token_expires_at:
